@@ -62,6 +62,12 @@ import java.util.stream.Collectors;
 public class SqlServerStreamingChangeEventSource
         implements StreamingChangeEventSource<SqlServerPartition, SqlServerOffsetContext> {
 
+    /**
+     * SQL Server Msg 313 is misleading for CDC table-valued functions. In this path it usually
+     * means the requested LSN interval fell behind the cleanup window.
+     */
+    private static final int INVALID_CDC_LSN_RANGE_ERROR_CODE = 313;
+
     private static final Pattern MISSING_CDC_FUNCTION_CHANGES_ERROR =
             Pattern.compile("Invalid object name '(.*)\\.cdc.fn_cdc_get_all_changes_(.*)'\\.");
 
@@ -510,6 +516,13 @@ public class SqlServerStreamingChangeEventSource
             return Arrays.stream(currentChangeTables)
                     .filter(x -> !x.getCaptureInstance().equals(captureName))
                     .toArray(SqlServerChangeTable[]::new);
+        }
+        if (exception.getErrorCode() == INVALID_CDC_LSN_RANGE_ERROR_CODE) {
+            LOGGER.warn(
+                    "SQL Server rejected the CDC query window for database {}. Retrying with the current change table set. message={}",
+                    databaseName,
+                    exception.getMessage());
+            return currentChangeTables;
         }
         throw exception;
     }
